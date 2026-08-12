@@ -97,21 +97,14 @@ class SettingsScreen extends StatelessWidget {
             value: s.showRunningBalance,
             onChanged: (v) => store.updateSettings((s) { s.showRunningBalance = v; return s; }),
           ),
-          const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('Plus Button', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey))),
+          const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('Log Button', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey))),
           ListTile(
-            title: const Text('Tap action'),
+            title: const Text('Default transaction type'),
+            subtitle: const Text('What the Log tab opens to'),
             trailing: DropdownButton<PlusButtonAction>(
               value: s.plusButtonTap,
               items: PlusButtonAction.values.map((a) => DropdownMenuItem(value: a, child: Text(a.name))).toList(),
               onChanged: (v) => store.updateSettings((s) { s.plusButtonTap = v ?? s.plusButtonTap; return s; }),
-            ),
-          ),
-          ListTile(
-            title: const Text('Hold action'),
-            trailing: DropdownButton<PlusButtonAction>(
-              value: s.plusButtonHold,
-              items: PlusButtonAction.values.map((a) => DropdownMenuItem(value: a, child: Text(a.name))).toList(),
-              onChanged: (v) => store.updateSettings((s) { s.plusButtonHold = v ?? s.plusButtonHold; return s; }),
             ),
           ),
           const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('Tarsi Cloud', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey))),

@@ -4,11 +4,16 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/icon_map.dart';
 import '../../data/models/enums.dart';
 import '../../state/app_store.dart';
-import '../../widgets/common.dart';
+import '../../widgets/glass.dart';
+import '../home/tarsi_insight.dart';
+import '../more/more_screen.dart';
 import 'cashflow_forecast_screen.dart';
 import 'category_drilldown_screen.dart';
+
+enum _Period { month, quarter, year, custom }
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
@@ -18,30 +23,46 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
-  late DateTime _start;
-  late DateTime _end;
+  _Period _period = _Period.month;
+  DateTimeRange? _customRange;
 
-  @override
-  void initState() {
-    super.initState();
+  (DateTime, DateTime) get _range {
     final now = DateTime.now();
-    _start = DateTime(now.year, now.month, 1);
-    _end = DateTime(now.year, now.month + 1, 1).subtract(const Duration(milliseconds: 1));
+    switch (_period) {
+      case _Period.month:
+        return (DateTime(now.year, now.month, 1), DateTime(now.year, now.month + 1, 1).subtract(const Duration(milliseconds: 1)));
+      case _Period.quarter:
+        final qStartMonth = ((now.month - 1) ~/ 3) * 3 + 1;
+        return (DateTime(now.year, qStartMonth, 1), DateTime(now.year, qStartMonth + 3, 1).subtract(const Duration(milliseconds: 1)));
+      case _Period.year:
+        return (DateTime(now.year, 1, 1), DateTime(now.year, 12, 31, 23, 59, 59));
+      case _Period.custom:
+        final r = _customRange ?? DateTimeRange(start: DateTime(now.year, now.month, 1), end: now);
+        return (r.start, r.end);
+    }
   }
 
-  (DateTime, DateTime) get _prevPeriod {
-    final length = _end.difference(_start);
-    return (_start.subtract(length), _start.subtract(const Duration(milliseconds: 1)));
+  (DateTime, DateTime) get _prevRange {
+    final (start, end) = _range;
+    final length = end.difference(start);
+    return (start.subtract(length), start.subtract(const Duration(milliseconds: 1)));
+  }
+
+  Future<void> _pickCustom() async {
+    final r = await showDateRangePicker(context: context, firstDate: DateTime(2000), lastDate: DateTime(2100));
+    if (r != null) setState(() { _customRange = r; _period = _Period.custom; });
   }
 
   @override
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
+    final scheme = Theme.of(context).colorScheme;
     final cur = store.data.settings.baseCurrency;
-    final txs = store.transactionsInRange(_start, _end);
+    final (start, end) = _range;
+    final txs = store.transactionsInRange(start, end);
     final income = txs.where((t) => t.type == TxType.income).fold(0.0, (s, t) => s + t.amount);
     final expense = txs.where((t) => t.type == TxType.expense).fold(0.0, (s, t) => s + t.amount);
-    final (prevStart, prevEnd) = _prevPeriod;
+    final (prevStart, prevEnd) = _prevRange;
     final prevTxs = store.transactionsInRange(prevStart, prevEnd);
     final prevIncome = prevTxs.where((t) => t.type == TxType.income).fold(0.0, (s, t) => s + t.amount);
     final prevExpense = prevTxs.where((t) => t.type == TxType.expense).fold(0.0, (s, t) => s + t.amount);
@@ -57,114 +78,192 @@ class _ReportsScreenState extends State<ReportsScreen> {
         expenseByCat[t.categoryId!] = (expenseByCat[t.categoryId!] ?? 0) + t.amount;
       }
     }
-    final incomeByCat = <String, double>{};
-    for (final t in txs.where((t) => t.type == TxType.income)) {
-      if (t.categoryId != null) incomeByCat[t.categoryId!] = (incomeByCat[t.categoryId!] ?? 0) + t.amount;
-    }
-
     final topCats = expenseByCat.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Reports & Statistics'),
+        automaticallyImplyLeading: false,
+        title: const Text('Stats'),
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 20),
+          child: CircleAvatar(radius: 16, backgroundColor: scheme.surfaceContainerHigh, child: Icon(Icons.person, size: 18, color: scheme.onSurfaceVariant)),
+        ),
+        leadingWidth: 56,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.date_range),
-            onPressed: () async {
-              final r = await showDateRangePicker(context: context, firstDate: DateTime(2000), lastDate: DateTime(2100), initialDateRange: DateTimeRange(start: _start, end: _end));
-              if (r != null) setState(() { _start = r.start; _end = r.end; });
-            },
-          ),
-          IconButton(icon: const Icon(Icons.trending_up), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CashflowForecastScreen()))),
+          IconButton(icon: const Icon(Icons.date_range), onPressed: _pickCustom),
+          IconButton(icon: const Icon(Icons.settings_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MoreScreen()))),
+          const SizedBox(width: 8),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 120),
         children: [
-          Text('${formatDate(_start)} - ${formatDate(_end)}', style: const TextStyle(color: Colors.grey)),
-          const SizedBox(height: 12),
+          GlassSegmented<_Period>(
+            values: const [_Period.month, _Period.quarter, _Period.year, _Period.custom],
+            labels: const ['Month', 'Quarter', 'Year', 'Custom'],
+            selected: _period,
+            onChanged: (p) {
+              if (p == _Period.custom) {
+                _pickCustom();
+              } else {
+                setState(() => _period = p);
+              }
+            },
+          ),
+          const SizedBox(height: 20),
           Row(children: [
-            Expanded(child: _statTile('Income', income, prevIncome, cur, Colors.green)),
-            const SizedBox(width: 8),
-            Expanded(child: _statTile('Expense', expense, prevExpense, cur, Colors.redAccent)),
+            Expanded(child: _statCard(context, 'Income', income, prevIncome, cur, scheme.primary, Icons.arrow_downward)),
+            const SizedBox(width: 12),
+            Expanded(child: _statCard(context, 'Expense', expense, prevExpense, cur, scheme.error, Icons.arrow_upward)),
           ]),
-          const SizedBox(height: 8),
-          _statTile('Net Flow', income - expense, (prevIncome - prevExpense), cur, null),
-          const SizedBox(height: 8),
-          Text('${txs.length} transactions', style: const TextStyle(color: Colors.grey)),
+          const SizedBox(height: 12),
+          _netFlowCard(context, income, expense, prevIncome - prevExpense, cur),
+          const SizedBox(height: 12),
+          Text('${txs.length} transactions', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 24),
           if (expenseByCat.isNotEmpty) ...[
-            const Text('Expense Distribution', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 12),
-            SizedBox(height: 180, child: _pieChart(store, expenseByCat)),
+            Text('Spending Distribution', style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 16),
+            GlassCard(child: SizedBox(height: 220, child: _donut(context, store, expenseByCat, cur))),
+            const SizedBox(height: 24),
           ],
-          const SizedBox(height: 16),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Text('6-Month Trend', style: Theme.of(context).textTheme.headlineSmall),
+            TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CashflowForecastScreen())), child: const Text('Forecast')),
+          ]),
+          const SizedBox(height: 12),
+          GlassCard(child: SizedBox(height: 180, child: _trendChart(context, store))),
+          const SizedBox(height: 20),
+          TarsiInsightCard(income: income, expense: expense),
           if (topCats.isNotEmpty) ...[
-            const Text('Top Spending Categories', style: TextStyle(fontWeight: FontWeight.bold)),
-            ...topCats.take(6).map((e) {
-              final cat = store.categoryById(e.key);
-              return ListTile(
-                leading: IconBadge(icon: cat?.icon ?? 'other', color: cat?.color ?? '#9AA0A6'),
-                title: Text(cat?.name ?? 'Uncategorized'),
-                trailing: Text(formatMoney(e.value, cur)),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CategoryDrilldownScreen(categoryId: e.key, start: _start, end: _end))),
-              );
-            }),
+            const SizedBox(height: 24),
+            Text('Top Categories', style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 12),
+            GlassCard(
+              child: Column(
+                children: topCats.take(6).map((e) {
+                  final cat = store.categoryById(e.key);
+                  final pct = expenseByCat.values.fold(0.0, (s, v) => s + v) == 0 ? 0.0 : e.value / expenseByCat.values.fold(0.0, (s, v) => s + v);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: InkWell(
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CategoryDrilldownScreen(categoryId: e.key, start: start, end: end))),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                            Row(children: [
+                              GlassIconBadge(icon: iconFor(cat?.icon ?? 'other'), color: cat != null ? colorFromHex(cat.color) : scheme.onSurfaceVariant, size: 36),
+                              const SizedBox(width: 10),
+                              Text(cat?.name ?? 'Uncategorized', style: Theme.of(context).textTheme.titleMedium),
+                            ]),
+                            Text(formatMoney(e.value, cur), style: const TextStyle(fontFamily: 'Lexend', fontWeight: FontWeight.w700)),
+                          ]),
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(value: pct, minHeight: 10, backgroundColor: Colors.white.withValues(alpha: 0.08), color: cat != null ? colorFromHex(cat.color) : scheme.primary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
           ],
-          const SizedBox(height: 16),
-          const Text('6-Month Trend', style: TextStyle(fontWeight: FontWeight.bold)),
-          SizedBox(height: 160, child: _trendChart(store)),
         ],
       ),
     );
   }
 
-  Widget _statTile(String label, double value, double prev, String cur, Color? color) {
-    final pct = prev == 0 ? 0.0 : ((value - prev) / prev.abs()) * 100;
-    return CardBox(
-      padding: const EdgeInsets.all(12),
+  Widget _statCard(BuildContext context, String label, double value, double prev, String cur, Color color, IconData icon) {
+    final pct = prev == 0 ? null : ((value - prev) / prev.abs()) * 100;
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(color: Colors.grey)),
-          Text(formatMoney(value, cur), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: color)),
-          if (prev != 0)
-            Text('${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(0)}% vs prior period', style: TextStyle(fontSize: 12, color: pct >= 0 ? Colors.green : Colors.redAccent)),
+          Row(children: [Icon(icon, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant), const SizedBox(width: 6), Text(label.toUpperCase(), style: Theme.of(context).textTheme.labelMedium)]),
+          const SizedBox(height: 8),
+          Text(formatMoney(value, cur), style: const TextStyle(fontFamily: 'Lexend', fontWeight: FontWeight.w700, fontSize: 20)),
+          if (pct != null) ...[
+            const SizedBox(height: 4),
+            Text('${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}% vs prior', style: TextStyle(fontSize: 11, color: color)),
+          ],
         ],
       ),
     );
   }
 
-  Widget _pieChart(AppStore store, Map<String, double> data) {
+  Widget _netFlowCard(BuildContext context, double income, double expense, double prevNet, String cur) {
+    final scheme = Theme.of(context).colorScheme;
+    final net = income - expense;
+    return GlassCard(
+      child: Row(children: [
+        Icon(Icons.account_balance_outlined, color: scheme.secondary),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('NET FLOW', style: Theme.of(context).textTheme.labelMedium),
+              Text(formatMoney(net, cur), style: TextStyle(fontFamily: 'Lexend', fontWeight: FontWeight.w700, fontSize: 22, color: scheme.secondary)),
+            ],
+          ),
+        ),
+        Icon(net >= 0 ? Icons.check_circle : Icons.warning_amber, color: net >= 0 ? scheme.primary : scheme.error),
+      ]),
+    );
+  }
+
+  Widget _donut(BuildContext context, AppStore store, Map<String, double> data, String cur) {
     final entries = data.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final total = entries.fold(0.0, (s, e) => s + e.value);
     return Row(
       children: [
         Expanded(
-          child: PieChart(PieChartData(
-            sections: entries.map((e) {
-              final cat = store.categoryById(e.key);
-              return PieChartSectionData(
-                value: e.value,
-                title: '${(e.value / total * 100).toStringAsFixed(0)}%',
-                color: cat != null ? colorFromHex(cat.color) : Colors.grey,
-                radius: 60,
-                titleStyle: const TextStyle(fontSize: 10, color: Colors.white),
-              );
-            }).toList(),
-            sectionsSpace: 2,
-            centerSpaceRadius: 30,
-          )),
+          flex: 5,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              PieChart(PieChartData(
+                sections: entries.map((e) {
+                  final cat = store.categoryById(e.key);
+                  return PieChartSectionData(
+                    value: e.value,
+                    title: '',
+                    color: cat != null ? colorFromHex(cat.color) : Colors.grey,
+                    radius: 34,
+                  );
+                }).toList(),
+                sectionsSpace: 2,
+                centerSpaceRadius: 55,
+              )),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Total', style: Theme.of(context).textTheme.labelMedium),
+                  Text(formatMoney(total, cur, showDecimals: false), style: Theme.of(context).textTheme.headlineSmall),
+                ],
+              ),
+            ],
+          ),
         ),
         Expanded(
+          flex: 4,
           child: ListView(
             children: entries.take(5).map((e) {
               final cat = store.categoryById(e.key);
-              return Row(children: [
-                Container(width: 10, height: 10, color: cat != null ? colorFromHex(cat.color) : Colors.grey),
-                const SizedBox(width: 6),
-                Expanded(child: Text(cat?.name ?? '', style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis)),
-              ]);
+              final pct = total == 0 ? 0 : (e.value / total * 100);
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  Container(width: 10, height: 10, decoration: BoxDecoration(color: cat != null ? colorFromHex(cat.color) : Colors.grey, shape: BoxShape.circle)),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text('${cat?.name ?? ''} (${pct.toStringAsFixed(0)}%)', style: Theme.of(context).textTheme.bodySmall, overflow: TextOverflow.ellipsis)),
+                ]),
+              );
             }).toList(),
           ),
         ),
@@ -172,7 +271,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
-  Widget _trendChart(AppStore store) {
+  Widget _trendChart(BuildContext context, AppStore store) {
+    final scheme = Theme.of(context).colorScheme;
     final now = DateTime.now();
     final months = List.generate(6, (i) => DateTime(now.year, now.month - 5 + i, 1));
     final incomeVals = <double>[];
@@ -186,6 +286,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final maxY = [...incomeVals, ...expenseVals, 1.0].reduce((a, b) => a > b ? a : b);
     return BarChart(BarChartData(
       maxY: maxY * 1.2,
+      gridData: const FlGridData(show: false),
       titlesData: FlTitlesData(
         leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
         rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -193,13 +294,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, getTitlesWidget: (v, m) {
           final i = v.toInt();
           if (i < 0 || i >= months.length) return const SizedBox();
-          return Text(formatMonthYear(months[i]).split(' ')[0], style: const TextStyle(fontSize: 9));
+          return Padding(padding: const EdgeInsets.only(top: 6), child: Text(formatMonthYear(months[i]).split(' ')[0], style: Theme.of(context).textTheme.labelSmall));
         })),
       ),
       borderData: FlBorderData(show: false),
       barGroups: List.generate(months.length, (i) => BarChartGroupData(x: i, barRods: [
-        BarChartRodData(toY: incomeVals[i], color: Colors.green, width: 6),
-        BarChartRodData(toY: expenseVals[i], color: Colors.redAccent, width: 6),
+        BarChartRodData(toY: incomeVals[i], color: scheme.primaryContainer, width: 6, borderRadius: BorderRadius.circular(3)),
+        BarChartRodData(toY: expenseVals[i], color: scheme.error.withValues(alpha: 0.8), width: 6, borderRadius: BorderRadius.circular(3)),
       ])),
     ));
   }

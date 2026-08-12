@@ -70,7 +70,7 @@ class AppSettings {
 
   AppSettings({
     this.baseCurrency = 'PHP',
-    this.appearance = AppearanceMode.system,
+    this.appearance = AppearanceMode.dark,
     this.showDecimals = true,
     this.language = AppLanguage.english,
     this.soundsAndHaptics = true,
